@@ -12,7 +12,10 @@ Alternativ: Ordner in Android Studio öffnen und auf "Run" klicken.
 
 ## Benutzen
 Beide Geräte ins selbe WLAN (oder eines in den Hotspot des anderen).
-Babygerät: "Babygerät" > "Starten". Elterngerät: "Elterngerät" > Code eingeben > "Verbinden".
+Babygerät: "Babygerät" wählen, fertig ("Bereit"). Beim nächsten Öffnen geschieht das automatisch.
+Elterngerät: "Elterngerät" > Code eingeben > "Verbinden" startet das Mikrofon.
+Pausieren und Starten geht vom Elterngerät. Nach Neustart oder Schließen der App am Babygerät
+muss sie dort einmal geöffnet werden (Android-Vorgabe).
 
 ## Vor dem ersten echten Einsatz testen
 - Geräusch im Kinderzimmer: ist es am Elterngerät hörbar?

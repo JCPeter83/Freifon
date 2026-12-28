@@ -13,6 +13,7 @@ public class ParentService extends BaseService {
     static volatile int level;              // 0..100
     static volatile int threshold = 15;
     static volatile boolean listenAlways;
+    static volatile boolean wantMic = true;   // Fernsteuerung Babygeraet
 
     private volatile Socket socket;
     private volatile long lastGood;
@@ -23,6 +24,7 @@ public class ParentService extends BaseService {
         foreground("Elterngerät: Überwachung läuft", ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         lock();
         running = active = true;
+        wantMic = true;
         level = 0;
         lastGood = SystemClock.elapsedRealtime();
         status = "Verbinde …";
@@ -53,13 +55,25 @@ public class ParentService extends BaseService {
                 s.connect(new InetSocketAddress(host, Protocol.PORT), 4000);
                 s.setSoTimeout(5000);
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-                Protocol p = Protocol.client(code, in, new DataOutputStream(s.getOutputStream()));
+                DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                Protocol p = Protocol.client(code, in, out);
+                new Thread(() -> control(s, p, out)).start();
                 long loudUntil = 0, lastSignal = SystemClock.elapsedRealtime();
                 while (running) {
-                    byte[] f = p.read(in);
+                    byte[] f = p.read(in, Protocol.FRAME);
                     long now = SystemClock.elapsedRealtime();
+                    String akku = "\nAkku Babygerät: " + (f[0] & 0xff) + " %"
+                            + ((f[0] & 0xff) <= 20 ? " – bitte laden!" : "");
+                    if (f[1] == 0) {                    // Babygeraet meldet Pause
+                        level = 0;
+                        lastSignal = now;
+                        if (wantMic) problem = "Mikrofon am Babygerät startet nicht";
+                        else { problem = ""; lastGood = now; }
+                        status = (wantMic ? "Starte Mikrofon …" : "Pausiert – es wird NICHT überwacht") + akku;
+                        continue;
+                    }
                     double sum = 0;
-                    for (int k = 1; k + 1 < f.length; k += 2) {
+                    for (int k = Protocol.HEADER; k + 1 < f.length; k += 2) {
                         short v = (short) ((f[k] & 0xff) | (f[k + 1] << 8));
                         sum += (double) v * v;
                     }
@@ -77,12 +91,9 @@ public class ParentService extends BaseService {
                     }
                     if (level >= threshold) loudUntil = now + 4000;
                     boolean audible = listenAlways || now < loudUntil;
-                    if (audible) track.write(f, 1, Protocol.PCM_BYTES);
+                    if (audible) track.write(f, Protocol.HEADER, Protocol.PCM_BYTES);
                     else track.write(silence, 0, silence.length);
-                    int battery = f[0] & 0xff;
-                    status = (now < loudUntil ? "Geräusch!" : "Verbunden, ruhig")
-                            + "\nAkku Babygerät: " + battery + " %"
-                            + (battery <= 20 ? " – bitte laden!" : "");
+                    status = (now < loudUntil ? "Geräusch!" : "Verbunden, ruhig") + akku;
                 }
             } catch (Exception e) {
                 if (!running) break;
@@ -93,6 +104,16 @@ public class ParentService extends BaseService {
             }
         }
         track.release();
+    }
+
+    /** Schickt den gewuenschten Mikrofonzustand, zugleich Lebenszeichen. */
+    private void control(Socket s, Protocol p, DataOutputStream out) {
+        try {
+            while (running && !s.isClosed()) {
+                p.write(out, new byte[]{(byte) (wantMic ? 1 : 0)});
+                SystemClock.sleep(1000);
+            }
+        } catch (Exception ignored) {}      // receive() verbindet neu
     }
 
     /** Alarm, wenn laenger als 10 s kein brauchbarer Ton ankommt. */

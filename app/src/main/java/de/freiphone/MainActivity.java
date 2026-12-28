@@ -34,8 +34,8 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS);
         requestPermissions(need.toArray(new String[0]), 1);
         askBattery();
-        if (BabyService.active) baby();
-        else if (ParentService.active) parent();
+        if (ParentService.active) parent();
+        else if (BabyService.active || "baby".equals(prefs.getString("role", ""))) baby();
         else home();
     }
 
@@ -105,17 +105,31 @@ public class MainActivity extends Activity {
         text("Code: " + code, 32);
         text("IP-Adresse: " + ip(), 18);
         TextView state = text("", 18);
-        button("Starten", v -> {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                toast("Bitte Mikrofon erlauben");
-                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
-            } else if (!ParentService.active) {
-                startForegroundService(new Intent(this, BabyService.class).putExtra("code", c));
-            }
+        prefs.edit().putString("role", "baby").apply();
+        button("Bereit schalten", v -> startBaby(c));
+        button("Beenden", v -> {
+            prefs.edit().remove("role").apply();
+            stopService(new Intent(this, BabyService.class));
+            home();
         });
-        button("Beenden", v -> { stopService(new Intent(this, BabyService.class)); home(); });
+        text("Sobald \"Bereit\" angezeigt wird, steuerst du alles vom Elterngerät. Die App startet "
+                + "beim Öffnen von selbst in diesen Zustand.", 14);
         text("Gerät ans Ladekabel, mindestens 1 m vom Bett entfernt, Kabel außer Reichweite.", 14);
         every(() -> state.setText(BabyService.active ? BabyService.status : "Nicht aktiv"));
+        if (hasMic()) startBaby(c);
+    }
+
+    private boolean hasMic() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startBaby(String code) {
+        if (!hasMic()) {
+            toast("Bitte Mikrofon erlauben");
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        } else if (!ParentService.active) {
+            startForegroundService(new Intent(this, BabyService.class).putExtra("code", code));
+        }
     }
 
     private void parent() {
@@ -134,6 +148,7 @@ public class MainActivity extends Activity {
                     .putExtra("host", h).putExtra("code", c)), 300);
         });
         button("Beenden", v -> { stopService(new Intent(this, ParentService.class)); home(); });
+        Button mic = button("", v -> ParentService.wantMic = !ParentService.wantMic);
         TextView state = text("", 22);
         ProgressBar meter = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(meter);
@@ -158,6 +173,9 @@ public class MainActivity extends Activity {
         TextView warn = text("", 16);
         AudioManager am = getSystemService(AudioManager.class);
         every(() -> {
+            mic.setEnabled(ParentService.active);
+            mic.setText(!ParentService.active || ParentService.wantMic
+                    ? "Babygerät: Mikrofon pausieren" : "Babygerät: Mikrofon starten");
             state.setText(ParentService.active ? ParentService.status : "Nicht verbunden");
             meter.setProgress(ParentService.active ? ParentService.level : 0);
             label.setText("Ton ab Pegel " + ParentService.threshold + " (links = empfindlicher)");
